@@ -26,7 +26,8 @@ app.get('/api/config', (req, res) => {
     readOnly: READ_ONLY,
     demo: READ_ONLY,
     version: APP_VERSION,
-    demoNote: 'Demo library — playback only. Uploads, edits and deletes are turned off.',
+    // Only meaningful in demo mode; a normal deployment gets no note.
+    ...(READ_ONLY ? { demoNote: 'Demo library — playback only. Uploads, edits and deletes are turned off.' } : {}),
   });
 });
 
