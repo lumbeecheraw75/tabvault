@@ -3,6 +3,7 @@ import styles from './Sidebar.module.css';
 import { tuningLabel } from '../lib/tuning.js';
 import { createEmptyScore, suggestFilename } from '../lib/newSong.js';
 import { exportScoreGp } from '../lib/editing.js';
+import { api, loadConfig, isReadOnly, demoMessage } from '../api.js';
 
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes}B`;
@@ -12,6 +13,48 @@ function formatSize(bytes) {
 
 function formatName(name) {
   return name.replace(/\.(gp|gp3|gp4|gp5|gpx|gp6|gp7)$/i, '');
+}
+
+// News-ticker shelf label: when the band name is wider than the sidebar it is
+// clipped, so scroll it left and loop. A duplicate copy is appended so the
+// loop is seamless (when the shift finishes, copy 2 sits exactly where copy 1
+// started). Hovering pauses it so the name can be read.
+const TICKER_GAP = 28; // px between the two copies
+const TICKER_SPEED = 26; // px per second
+
+function ShelfName({ name }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const inner = el.firstElementChild;
+    const text = inner && inner.firstElementChild;
+    if (!text) return;
+    const evaluate = () => {
+      const available = el.clientWidth;
+      const width = text.offsetWidth;
+      if (width > available + 2) {
+        const shift = width + TICKER_GAP;
+        el.classList.add(styles.tickerOn);
+        inner.style.setProperty('--ticker-shift', `${shift}px`);
+        inner.style.setProperty('--ticker-duration', `${Math.max(3, shift / TICKER_SPEED)}s`);
+      } else {
+        el.classList.remove(styles.tickerOn);
+      }
+    };
+    evaluate();
+    const ro = new ResizeObserver(evaluate);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [name]);
+  return (
+    <span className={styles.groupName} ref={ref} title={name}>
+      <span className={styles.groupNameInner}>
+        <span className={styles.groupNameText}>{name}</span>
+        <span className={styles.groupNameGhost} aria-hidden="true">{name}</span>
+      </span>
+    </span>
+  );
 }
 
 function getDisplayTitle(file, metaCache) {
@@ -55,7 +98,19 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
 
+  // Demo (read-only) mode: the server refuses writes, and the UI says so.
+  const [readOnly, setReadOnly] = useState(false);
+  const [notice, setNotice] = useState(null);
+
+  // Blocked actions get a click-time explanation instead of a dead button:
+  // disabled buttons swallow the hover tooltip in some browsers.
+  const blocked = (what) => {
+    setNotice(demoMessage(what));
+    setTimeout(() => setNotice(null), 4000);
+  };
+
   const handleCreateSong = async () => {
+    if (readOnly) return blocked('new songs');
     const title = newTitle.trim();
     if (!title) return;
     setCreating(true);
@@ -69,7 +124,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
         tempo: parseInt(newTempo, 10) || 120,
       });
       const bytes = exportScoreGp(at, score, new at.Settings());
-      const resp = await fetch(`/api/file/${encodeURIComponent(suggestFilename(title))}`, {
+      const resp = await fetch(api(`/file/${encodeURIComponent(suggestFilename(title))}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: bytes,
@@ -94,7 +149,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   const fetchLibrary = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/library');
+      const res = await fetch(api('/library'));
       if (!res.ok) throw new Error('Failed to load library');
       const data = await res.json();
       setFiles(data);
@@ -113,7 +168,10 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
     }
   };
 
-  useEffect(() => { fetchLibrary(); }, []);
+  useEffect(() => {
+    loadConfig().then(cfg => setReadOnly(isReadOnly(cfg)));
+    fetchLibrary();
+  }, []);
 
   // Artist view starts with every shelf folded flat — the headers carry the
   // counts, so you scan the artists first and open the one you want.
@@ -129,6 +187,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   const expandAll = () => setCollapsed(new Set());
 
   const handleUpload = async (fileList) => {
+    if (readOnly) return blocked('uploads');
     const gpFiles = Array.from(fileList).filter(f =>
       /\.(gp|gp3|gp4|gp5|gpx|gp6|gp7)$/i.test(f.name)
     );
@@ -138,7 +197,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
       await Promise.all(gpFiles.map(f => {
         const fd = new FormData();
         fd.append('file', f);
-        return fetch('/api/upload', { method: 'POST', body: fd });
+        return fetch(api('/upload'), { method: 'POST', body: fd });
       }));
       await fetchLibrary();
     } catch (e) {
@@ -150,16 +209,18 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
 
   const handleDelete = async (e, file) => {
     e.stopPropagation();
+    if (readOnly) return blocked('deleting tabs');
     const title = getDisplayTitle(file, metaCache);
     if (!confirm(`Delete "${title}"?`)) return;
-    await fetch(`/api/file/${encodeURIComponent(file.name)}`, { method: 'DELETE' });
+    await fetch(api(`/file/${encodeURIComponent(file.name)}`), { method: 'DELETE' });
     if (selectedFile?.name === file.name) onFileSelect(null);
     fetchLibrary();
   };
 
   const handleEditSave = async (file) => {
+    if (readOnly) return blocked('editing metadata');
     try {
-      const res = await fetch(`/api/meta/${encodeURIComponent(file.name)}`, {
+      const res = await fetch(api(`/meta/${encodeURIComponent(file.name)}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: editTitle, artist: editArtist }),
@@ -187,6 +248,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   };
 
   const toggleSelect = (key) => {
+    if (readOnly) return blocked('selecting tabs for deletion');
     setSelected(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
@@ -196,6 +258,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   };
 
   const selectShelf = (shelfFiles) => {
+    if (readOnly) return blocked('selecting tabs for deletion');
     const keys = shelfFiles.map(f => f.path || f.name);
     setSelected(prev => {
       const next = new Set(prev);
@@ -208,9 +271,10 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   };
 
   const handleOrganize = async () => {
+    if (readOnly) return blocked('re-shelving files');
     setOrganizing(true);
     try {
-      const res = await fetch('/api/organize', { method: 'POST' });
+      const res = await fetch(api('/organize'), { method: 'POST' });
       const data = await res.json();
       console.log('organize:', data);
       await fetchLibrary();
@@ -221,6 +285,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
   };
 
   const handleBulkDelete = async () => {
+    if (readOnly) return blocked('deleting tabs');
     // two-click confirm: first click arms, second deletes
     if (!bulkConfirm) {
       setBulkConfirm(true);
@@ -230,7 +295,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
     const paths = [...selected];
     setBulkConfirm(false);
     try {
-      const res = await fetch('/api/files/delete', {
+      const res = await fetch(api('/files/delete'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ files: paths }),
@@ -264,6 +329,13 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
     handleUpload(e.dataTransfer.files);
   };
 
+  const lockIcon = (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="4" y="11" width="16" height="10" rx="2"/>
+      <path d="M8 11V7a4 4 0 018 0v4"/>
+    </svg>
+  );
+
   const renderFile = (file) => {
     const title = getDisplayTitle(file, metaCache);
     const artist = getDisplayArtist(file, metaCache);
@@ -281,16 +353,19 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
           </div>
         ) : (
           <div
-            className={`${styles.fileItem} ${selectedFile?.name === file.name ? styles.active : ''} ${selected.has(key) ? styles.selectedRow : ''}`}
+            className={`${styles.fileItem} ${selectedFile?.name === file.name ? styles.active : ''} ${selected.has(key) ? styles.selectedRow : ''} ${readOnly ? styles.demoOff : ''}`}
+            data-demo-off={readOnly ? 'Editing and deleting are off in the demo' : undefined}
             onClick={() => onFileSelect(file)}
           >
-            <input
-              type="checkbox"
-              className={styles.selectCheck}
-              checked={selected.has(key)}
-              onClick={e => { e.stopPropagation(); toggleSelect(key); }}
-              aria-label={`Select ${title}`}
-            />
+            {!readOnly && (
+              <input
+                type="checkbox"
+                className={styles.selectCheck}
+                checked={selected.has(key)}
+                onClick={e => { e.stopPropagation(); toggleSelect(key); }}
+                aria-label={`Select ${title}`}
+              />
+            )}
             <div className={styles.fileIcon}>
               <svg width="12" height="14" viewBox="0 0 12 14" fill="none">
                 <path d="M1 1h7l3 3v9H1V1z" stroke="currentColor" strokeWidth="1.2"/>
@@ -310,24 +385,35 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
               className={styles.editBtn}
               onClick={e => {
                 e.stopPropagation();
+                if (readOnly) return blocked('editing metadata');
                 setEditingFile(key);
                 setEditTitle(title);
                 setEditArtist(artist || '');
               }}
-              title="Edit metadata"
+              aria-label={readOnly ? 'Metadata editing is off in the demo' : 'Edit metadata'}
+              title={readOnly ? undefined : 'Edit metadata'}
             >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
-                <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
-              </svg>
+              {readOnly ? lockIcon : (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
+                  <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                </svg>
+              )}
             </button>
-            <button className={styles.deleteBtn} onClick={e => handleDelete(e, file)} title="Delete">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="3 6 5 6 21 6"/>
-                <path d="M19 6l-1 14H6L5 6"/>
-                <path d="M10 11v6M14 11v6"/>
-                <path d="M9 6V4h6v2"/>
-              </svg>
+            <button
+              className={styles.deleteBtn}
+              onClick={e => handleDelete(e, file)}
+              aria-label={readOnly ? 'Deleting is off in the demo' : 'Delete'}
+              title={readOnly ? undefined : 'Delete'}
+            >
+              {readOnly ? lockIcon : (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="3 6 5 6 21 6"/>
+                  <path d="M19 6l-1 14H6L5 6"/>
+                  <path d="M10 11v6M14 11v6"/>
+                  <path d="M9 6V4h6v2"/>
+                </svg>
+              )}
             </button>
           </div>
         )}
@@ -357,6 +443,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
             <circle cx="18" cy="16" r="3"/>
           </svg>
           <span>TabVault</span>
+          {readOnly && <span className={styles.demoBadge} title="This instance is a read-only demo">demo</span>}
         </div>
         <button className={styles.toggleBtn} onClick={onToggle} title="Close library">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -364,6 +451,13 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
           </svg>
         </button>
       </div>
+
+      {readOnly && (
+        <div className={styles.demoNotice} title="Playback works; writing to the library does not">
+          Demo library &mdash; listen and compare views. Uploads, edits and deletes are turned off.
+        </div>
+      )}
+      {notice && <div className={styles.demoToast}>{notice}</div>}
 
       <div className={styles.searchRow}>
         <div className={styles.searchWrap}>
@@ -380,11 +474,14 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
       </div>
 
       <div
-        className={`${styles.dropZone} ${dragOver ? styles.dragActive : ''}`}
+        className={`${styles.dropZone} ${readOnly ? styles.demoOff : ''} ${dragOver ? styles.dragActive : ''}`}
+        data-demo-off="Uploads are off in this demo — the library is read-only."
         onDragOver={e => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={() => readOnly ? blocked('uploads') : fileInputRef.current?.click()}
+        aria-label={readOnly ? 'Uploads are off in the demo' : 'Drop GP files or click to upload'}
+        title={readOnly ? undefined : 'Drop GP files or click to upload'}
       >
         <input
           ref={fileInputRef}
@@ -394,7 +491,12 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
           style={{ display: 'none' }}
           onChange={e => handleUpload(e.target.files)}
         />
-        {uploading ? (
+        {readOnly ? (
+          <>
+            {lockIcon}
+            <span>Demo &mdash; uploads are off</span>
+          </>
+        ) : uploading ? (
           <span className={styles.uploading}>Uploading...</span>
         ) : (
           <>
@@ -408,10 +510,22 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
         )}
       </div>
 
-      <button className={styles.newSongBtn} onClick={() => { setNewOpen(o => !o); setCreateError(null); }}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M12 5v14M5 12h14"/>
-        </svg>
+      <button
+        className={`${styles.newSongBtn} ${readOnly ? styles.demoOff : ''}`}
+        data-demo-off="Writing a new score is off in the demo"
+        onClick={() => {
+          if (readOnly) return blocked('new songs');
+          setNewOpen(o => !o);
+          setCreateError(null);
+        }}
+        aria-label={readOnly ? 'Writing a new score is off in the demo' : 'Create a blank score'}
+        title={readOnly ? undefined : 'Create a blank score'}
+      >
+        {readOnly ? lockIcon : (
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        )}
         <span>New song</span>
       </button>
       {newOpen && (
@@ -468,8 +582,15 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
 
       {view === 'artist' && (
         <div className={styles.shelfControls}>
-          <button className={styles.organizeBtn} onClick={handleOrganize} disabled={organizing}>
-            {organizing ? 'Shelving…' : 'Shelve loose files by artist'}
+          <button
+            className={`${styles.organizeBtn} ${readOnly ? styles.demoOff : ''}`}
+            data-demo-off="Shelving files into folders is off in the demo"
+            onClick={handleOrganize}
+            disabled={organizing}
+            aria-label={readOnly ? 'Shelving is off in the demo' : 'Move loose files into artist folders'}
+            title={readOnly ? undefined : 'Move loose files into artist folders'}
+          >
+            {readOnly ? 'Shelving is off in the demo' : (organizing ? 'Shelving…' : 'Shelve loose files by artist')}
           </button>
           <button className={styles.foldBtn} onClick={collapsed.size ? expandAll : collapseAll}>
             {collapsed.size ? 'Expand all' : 'Collapse all'}
@@ -477,7 +598,7 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
         </div>
       )}
 
-      {selected.size > 0 && (
+      {selected.size > 0 && !readOnly && (
         <div className={styles.bulkBar}>
           <span className={styles.bulkCount}>{selected.size} selected</span>
           <button className={`${styles.bulkDelete} ${bulkConfirm ? styles.confirming : ''}`} onClick={handleBulkDelete}>
@@ -508,8 +629,6 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
             : [{ name: null, files: filtered }];
           return shelves.map(shelf => {
             if (shelf.name === null) return shelf.files.map(renderFile);
-            const paths = shelf.files.map(f => f.path || f.name);
-            const allSelected = paths.every(p => selected.has(p));
             return (
               <div key={shelf.name} className={styles.shelf}>
                 <div className={styles.groupHeader}>
@@ -517,12 +636,15 @@ export default function Sidebar({ open, onToggle, selectedFile, onFileSelect, me
                     className={styles.groupToggle}
                     onClick={() => setCollapsed(c => { const n = new Set(c); if (n.has(shelf.name)) n.delete(shelf.name); else n.add(shelf.name); return n; })}
                   >
-                    {folded.has(shelf.name) ? '▸' : '▾'} {shelf.name}
+                    <span className={styles.groupArrow}>{folded.has(shelf.name) ? '▸' : '▾'}</span>
+                    <ShelfName name={shelf.name} />
                     <span className={styles.groupCount}>{shelf.files.length}</span>
                   </button>
-                  <button className={styles.groupSelectAll} onClick={() => selectShelf(shelf.files)}>
-                    {allSelected ? 'Deselect all' : 'Select all'}
-                  </button>
+                  {!readOnly && (
+                    <button className={styles.groupSelectAll} onClick={() => selectShelf(shelf.files)}>
+                      {shelf.files.map(f => f.path || f.name).every(p => selected.has(p)) ? 'Deselect all' : 'Select all'}
+                    </button>
+                  )}
                 </div>
                 {!folded.has(shelf.name) && shelf.files.map(renderFile)}
               </div>

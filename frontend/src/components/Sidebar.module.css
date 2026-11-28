@@ -165,6 +165,98 @@
   font-size: 12px;
 }
 
+/* ---- demo / read-only mode ---- */
+.demoBadge {
+  background: var(--accent-glow);
+  color: var(--accent);
+  border: 1px solid var(--accent2);
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.demoNotice {
+  margin: 10px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--accent2);
+  border-radius: 8px;
+  background: var(--accent-glow);
+  color: var(--text2);
+  font-size: 11px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.demoToast {
+  margin: 8px 12px 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg4);
+  border: 1px solid var(--accent2);
+  color: var(--accent);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* Every disabled demo control states its reason *inside its own frame*.
+   A tooltip absolutely positioned above the control is always outside the
+   frame, and in a locked-width panel it is clipped or overlaps the box.
+   Laying it out as a wrapped second row of the control can never overflow. */
+.demoOff {
+  flex-wrap: wrap;
+}
+.demoOff:hover::after,
+.demoOff:focus-visible::after {
+  content: attr(data-demo-off);
+  position: static;
+  display: block;
+  flex-basis: 100%;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: var(--accent-glow);
+  border: 1px solid var(--accent2);
+  border-radius: 6px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: center;
+}
+.dropZone.demoOff:hover::after,
+.dropZone.demoOff:focus-visible::after {
+  content: attr(data-demo-off);
+  position: static;
+  flex-basis: 100%;
+  width: 100%;
+  max-width: 100%;
+  transform: none;          /* the shared tooltip rule shifts it -50%,-100% */
+  margin: 7px 0 0;
+  padding: 6px 8px;
+  text-align: center;
+  border: 1px solid var(--accent2);
+  border-radius: 6px;
+  background: var(--accent-glow);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.newSongBtn.demoOff:hover,
+.organizeBtn.demoOff:hover,
+.editBtn.demoOff:hover,
+.deleteBtn.demoOff:hover {
+  color: var(--text3);
+  background: var(--bg3);
+}
+
 .fileItem {
   display: flex;
   align-items: center;
@@ -415,6 +507,7 @@
 .shelf { margin-top: 4px; }
 .groupHeader {
   display: flex; align-items: center; gap: 6px;
+  flex-wrap: nowrap;
   padding: 6px 8px; margin-top: 8px;
   border-bottom: 1px solid var(--border);
 }
@@ -422,12 +515,33 @@
   background: none; border: none; color: var(--text);
   font-size: 12px; font-weight: 600; letter-spacing: .04em;
   cursor: pointer; display: flex; align-items: center; gap: 6px;
+  min-width: 0; flex: 1 1 auto;
 }
 .groupToggle:hover { color: var(--accent); }
-.groupCount { font-size: 10px; color: var(--muted); font-weight: 400; }
+.groupArrow { flex: none; }
+/* long band names never wrap: they are clipped, then ticker-scrolled */
+.groupName { min-width: 0; overflow: hidden; }
+.groupNameInner { display: block; white-space: nowrap; }
+.groupNameGhost { display: none; }
+.groupName.tickerOn .groupNameGhost { display: inline; padding-left: 28px; }
+.groupName.tickerOn .groupNameInner {
+  animation: shelfTicker var(--ticker-duration, 6s) linear infinite;
+}
+.groupHeader:hover .groupNameInner { animation-play-state: paused; }
+@keyframes shelfTicker {
+  from { transform: translateX(0); }
+  to   { transform: translateX(calc(-1 * var(--ticker-shift, 0px))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .groupName.tickerOn .groupNameInner { animation: none; }
+  .groupName.tickerOn .groupNameGhost { display: none; }
+  .groupName { text-overflow: ellipsis; }
+}
+.groupCount { font-size: 10px; color: var(--muted); font-weight: 400; flex: none; }
 .groupSelectAll {
   margin-left: auto; background: none; border: 1px solid var(--border);
   color: var(--muted); font-size: 10px; padding: 3px 8px; border-radius: 4px; cursor: pointer;
+  flex: none; white-space: nowrap;
 }
 .groupSelectAll:hover { color: var(--text); border-color: var(--accent); }
 .selectCheck { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; flex: none; }
