@@ -1,3 +1,9 @@
 node_modules/
 frontend/dist/
 library/.cache/
+
+# local debugging/one-off scripts, not part of the app
+frontend/probe*.cjs
+frontend/raise_test.cjs
+frontend/scan_library.cjs
+dist/
