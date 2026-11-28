@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { apiUrl, loadConfig, isReadOnly } from '../api.js';
 import styles from './Player.module.css';
 import TrackMixer from './TrackMixer.jsx';
 import PlaybackControls from './PlaybackControls.jsx';
@@ -34,12 +35,12 @@ export const SOUND_BANKS = {
   hq: {
     label: 'HQ · GeneralUser GS',
     detail: '32 MB, downloaded once',
-    url: '/api/soundfont/hq',
+    url: apiUrl('/soundfont/hq'),
   },
   musescore: {
     label: 'MuseScore General',
     detail: '38 MB, downloaded once',
-    url: '/api/soundfont/musescore',
+    url: apiUrl('/soundfont/musescore'),
   },
   // alphaSynth NaNs on Arachno's stereo-linked PCM samples (bug through
   // 1.9.0-alpha.1860) — the backend monoizes those headers at download time,
@@ -47,7 +48,7 @@ export const SOUND_BANKS = {
   arachno: {
     label: 'Arachno',
     detail: '148 MB, downloaded once',
-    url: '/api/soundfont/arachno',
+    url: apiUrl('/soundfont/arachno'),
   },
 };
 const SOUND_BANK_KEY = 'tabvault-sound-bank';
@@ -238,6 +239,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
   // draft-autosave state and mutates the live score; React only mirrors its
   // snapshot (ed) for the toolbar and caret.
   const [editMode, setEditMode] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
   const [draftMeta, setDraftMeta] = useState(null); // server-side draft slot
 
   // Edit mode swaps the practice chrome (library, mixer, loop bar, sound
@@ -263,11 +265,12 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
 
   useEffect(() => {
     let alive = true;
-    fetch(`/api/versions/${encodeURIComponent(file.path || file.name)}`)
+    loadConfig().then(cfg => setReadOnly(isReadOnly(cfg)));
+    fetch(apiUrl(`/versions/${encodeURIComponent(file.path || file.name)}`))
       .then(r => r.ok ? r.json() : { versions: [] })
       .then(d => { if (alive) setVersions(d.versions || []); })
       .catch(() => {});
-    fetch(`/api/draft/${encodeURIComponent(file.path || file.name)}/meta`)
+    fetch(apiUrl(`/draft/${encodeURIComponent(file.path || file.name)}/meta`))
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (alive) setDraftMeta(d); })
       .catch(() => {});
@@ -690,7 +693,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
 
       // Load via raw bytes (rather than URL) so tuning changes can re-parse
       // a pristine copy of the score
-      const url = `/api/file/${encodeURIComponent(file.path || file.name)}${version > 0 ? `?v=${version}` : ''}`;
+      const url = apiUrl(`/file/${encodeURIComponent(file.path || file.name)}${version > 0 ? `?v=${version}` : ''}`);
       console.log('Loading URL:', url);
       const resp = await fetch(url);
       if (resp.status === 404 && version > 0) {
@@ -930,11 +933,12 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
 
   // Delete the currently selected version, then jump to the newest remaining
   const handleDeleteVersion = async () => {
+    if (readOnly) return;
     const entry = versions.find(x => x.v === version);
     if (!entry) return;
     if (!confirm(`Delete version v${entry.v} (${entry.label})? The original file is unaffected.`)) return;
     try {
-      const resp = await fetch(`/api/version/${encodeURIComponent(file.path || file.name)}/${entry.v}`, { method: 'DELETE' });
+      const resp = await fetch(apiUrl(`/version/${encodeURIComponent(file.path || file.name)}/${entry.v}`, { method: 'DELETE' }));
       if (!resp.ok) throw new Error(`Delete failed (${resp.status})`);
       const remaining = versions.filter(x => x.v !== entry.v);
       setVersions(remaining);
@@ -948,10 +952,12 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
   // bytes, scale every tempo automation, export as a new .gp version. The
   // file being played is never modified.
   const handleTempoSave = async () => {
+  if (readOnly) return;
     const api = apiRef.current;
     const at = atRef.current;
     const newTempo = Math.max(20, Math.min(400, parseInt(tempoDraft, 10) || 0));
     if (!api || !at || !bytesRef.current || !newTempo) return;
+    if (readOnly) { setVersionError('This demo library is read-only — saving is off.'); return; }
     setSavingVersion(true);
     setVersionError(null);
     try {
@@ -959,7 +965,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
       scaleScoreTempo(score, newTempo);
       const bytes = exportScoreGp(at, score, api.settings);
       const resp = await fetch(
-        `/api/version/${encodeURIComponent(file.path || file.name)}?label=${encodeURIComponent(newTempo + ' BPM')}&tempo=${newTempo}`,
+        apiUrl(`/version/${encodeURIComponent(file.path || file.name)}?label=${encodeURIComponent(newTempo + ' BPM')}&tempo=${newTempo}`),
         { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes }
       );
       if (!resp.ok) {
@@ -979,6 +985,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
   // ---- edit mode ----------------------------------------------------------
 
   const toggleEdit = () => {
+    if (readOnly) return; // demo library: edits are refused by the server
     if (editMode) {
       editor.disable(); // flushes any unsaved draft
       setEditMode(false);
@@ -1006,7 +1013,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
     const api = apiRef.current;
     if (!api) return;
     try {
-      const resp = await fetch(`/api/draft/${encodeURIComponent(file.path || file.name)}`);
+      const resp = await fetch(apiUrl(`/draft/${encodeURIComponent(file.path || file.name)}`));
       if (!resp.ok) { setDraftMeta(null); return; }
       const draftBytes = new Uint8Array(await resp.arrayBuffer());
       try { api.stop(); } catch (e) {}
@@ -1036,7 +1043,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
     try {
       const bytes = exportScoreGp(at, api.score, api.settings);
       const resp = await fetch(
-        `/api/version/${encodeURIComponent(file.path || file.name)}?label=${encodeURIComponent((label || 'edited').trim() || 'edited')}`,
+        apiUrl(`/version/${encodeURIComponent(file.path || file.name)}?label=${encodeURIComponent((label || 'edited').trim() || 'edited')}`),
         { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes }
       );
       if (!resp.ok) {
@@ -1045,7 +1052,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
       }
       const entry = await resp.json();
       editor.markSavedAsVersion();
-      try { await fetch(`/api/draft/${encodeURIComponent(file.path || file.name)}`, { method: 'DELETE' }); } catch (e) {}
+      try { await fetch(apiUrl(`/draft/${encodeURIComponent(file.path || file.name)}`, { method: 'DELETE' })); } catch (e) {}
       switchVersion(entry.v);
     } catch (e) {
       setEditSaveError(e.message || String(e));
@@ -1319,18 +1326,21 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
             {tempo && (
               <span className={styles.tempoWrap} ref={tempoWrapRef}>
                 <button
-                  className={`${styles.badge} ${styles.badgeBtn}`}
-                  disabled={editMode || ed.scoreDirty}
+                  className={`${styles.badge} ${readOnly ? '' : styles.badgeBtn}`}
+                  disabled={readOnly || editMode || ed.scoreDirty}
                   onClick={() => {
+                    if (readOnly) return;
                     setTempoDraft(String(tempo));
                     setVersionError(null);
                     setTempoOpen(o => !o);
                   }}
-                  title={editMode || ed.scoreDirty
-                    ? 'Tempo changes are unavailable while the song has draft edits'
-                    : "Change the song's tempo (saved as a new version)"}
+                  title={readOnly
+                    ? 'Tempo changes are saved as new versions — off in the demo'
+                    : editMode || ed.scoreDirty
+                      ? 'Tempo changes are unavailable while the song has draft edits'
+                      : "Change the song's tempo (saved as a new version)"}
                 >
-                  {tempo} BPM ✎
+                  {tempo} BPM{readOnly ? '' : ' ✎'}
                 </button>
                 {tempoOpen && (
                   <div className={styles.tempoPanel}>
@@ -1407,13 +1417,22 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
               )}
             </>
           )}
-          <button
-            className={`${styles.iconBtn} ${styles.editToggle} ${editMode ? styles.active : ''}`}
-            onClick={toggleEdit}
-            title={editMode ? 'Leave edit mode (draft is kept)' : 'Edit the tab — notes, durations, rests'}
-          >
-            <EditIcon /><span>Edit</span>
-          </button>
+          {readOnly ? (
+            <span className={styles.readonlyChip} title="Demo library: editing, saving and deleting are turned off">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>
+              </svg>
+              <span>read-only</span>
+            </span>
+          ) : (
+            <button
+              className={`${styles.iconBtn} ${styles.editToggle} ${editMode ? styles.active : ''}`}
+              onClick={toggleEdit}
+              title={editMode ? 'Leave edit mode (draft is kept)' : 'Edit the tab — notes, durations, rests'}
+            >
+              <EditIcon /><span>Edit</span>
+            </button>
+          )}
           {/* tuning is a view transform over pristine bytes — it would wipe
               draft edits, so it hides while the score has any */}
           {!editMode && !ed.scoreDirty && (
@@ -1478,7 +1497,7 @@ export default function Player({ file, version = 0, onVersionChange, onMetaLoade
         />
       )}
 
-      {draftMeta && !editMode && !ed.scoreDirty && (
+      {draftMeta && draftMeta.exists && !editMode && !ed.scoreDirty && (
         <div className={styles.draftBanner}>
           <span className={styles.draftText}>
             Unsaved draft edits from {new Date(draftMeta.updatedAt).toLocaleString()}

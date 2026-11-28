@@ -418,3 +418,17 @@
     z-index: 300;
   }
 }
+
+/* ---- demo (read-only) chip ---- */
+.readonlyChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent2);
+  border-radius: 8px;
+  background: var(--accent-glow);
+  color: var(--accent);
+  font-size: 11px;
+  cursor: default;
+}

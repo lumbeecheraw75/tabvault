@@ -12,6 +12,31 @@ const LIBRARY_PATH = process.env.LIBRARY_PATH || '/library';
 app.use(cors());
 app.use(express.json());
 
+// ---- Read-only / demo mode -------------------------------------------------
+// TABVAULT_READ_ONLY (or TABVAULT_DEMO) makes the app a playback-only demo:
+// every mutating endpoint answers 403, and GET /api/config tells the frontend
+// so it can grey out the upload/edit/delete controls instead of silently
+// failing when they are clicked.
+const READ_ONLY = /^(1|true|yes)$/i.test(process.env.TABVAULT_READ_ONLY || process.env.TABVAULT_DEMO || '');
+let APP_VERSION = '0.0.0';
+try { APP_VERSION = require('./package.json').version; } catch (e) {}
+
+app.get('/api/config', (req, res) => {
+  res.json({
+    readOnly: READ_ONLY,
+    demo: READ_ONLY,
+    version: APP_VERSION,
+    demoNote: 'Demo library — playback only. Uploads, edits and deletes are turned off.',
+  });
+});
+
+app.use('/api', (req, res, next) => {
+  if (READ_ONLY && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
+    return res.status(403).json({ error: 'Demo mode: this library is read-only.', readOnly: true });
+  }
+  next();
+});
+
 // Ensure library directory exists
 if (!fs.existsSync(LIBRARY_PATH)) {
   fs.mkdirSync(LIBRARY_PATH, { recursive: true });
@@ -740,6 +765,7 @@ app.delete('/api/file/:path(.*)', (req, res) => {
 });
 
 // Serve frontend static files in production
+const STATIC_DIR = process.env.STATIC_DIR || '/app/frontend/dist';
 app.use((req, res, next) => {
   if (req.path.endsWith('.mjs')) {
     res.setHeader('Content-Type', 'application/javascript');
@@ -747,12 +773,12 @@ app.use((req, res, next) => {
   next();
 });
 express.static.mime.define({ 'application/javascript': ['mjs'] });
-app.use(express.static('/app/frontend/dist'));
+app.use(express.static(STATIC_DIR));
 app.get('*', (req, res) => {
   if (req.path.match(/\.(mjs|js|css|png|ico|svg|woff2?)$/)) {
     return res.status(404).send('Not found');
   }
-  res.sendFile('/app/frontend/dist/index.html');
+  res.sendFile(path.join(STATIC_DIR, 'index.html'));
 });
 
 app.listen(PORT, () => {

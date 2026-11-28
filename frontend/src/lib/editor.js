@@ -1,3 +1,5 @@
+import { apiUrl } from '../api.js';
+
 // EditorController: owns all edit-mode state (selection, digit buffer,
 // undo/redo, draft autosave) and mutates the live alphaTab score
 // imperatively. React never owns the score — components render from the
@@ -59,7 +61,7 @@ export class EditorController {
   }
 
   get draftUrl() {
-    return `/api/draft/${encodeURIComponent(this.opts.fileName)}`;
+    return apiUrl(`/draft/${encodeURIComponent(this.opts.fileName)}`);
   }
 
   // ---- lifecycle ----------------------------------------------------------
