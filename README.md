@@ -33,8 +33,30 @@ Load your Guitar Pro files, play them back with MIDI, loop sections with draggab
 - Dark UI
 - **Artist folders** — the library can be nested (`Down/Welcome Gold.gp7`); everything is scanned recursively and `.versions`/`.cache` stay hidden
 - **Shelve by artist** — one button moves flat files into a folder named after the artist (metadata first, folder name as fallback), merging byte-identical duplicates instead of leaving copies behind
-- **Artist shelves** — sidebar groups files by artist with collapsible sections, counts, and a flat-list toggle
+- **Artist shelves** — sidebar groups files by artist with collapsible sections, counts, and an **Artist / Flat** toggle
+- **Scrolling artist names** — a band name too long for the sidebar scrolls like a news ticker instead of wrapping; it pauses when you hover it, and stops entirely if your browser asks for reduced motion
 - **Bulk delete** — tick several files (or "Select all" on a shelf), then DELETE with a two-click confirm; removes files, metadata sidecars and stored versions, and prunes an emptied shelf
+
+---
+
+## Read-only demo mode
+
+Set `TABVAULT_READ_ONLY=1` (or `TABVAULT_DEMO=1`) and the app becomes a playback-only demo:
+
+- the backend answers `403` to every POST/PUT/DELETE under `/api`
+- `GET /api/config` reports `readOnly`/`demo` so the frontend knows up front
+- upload, new-song, shelve, edit, delete and save controls are greyed out with a lock icon and an inline "off in the demo" note on hover — nothing silently fails
+
+```bash
+docker run -d \
+  --name tabvault-demo \
+  -p 3000:3000 \
+  -v /path/to/your/gp/files:/library \
+  -e TABVAULT_READ_ONLY=1 \
+  lumbeecheraw75/tabvault:latest
+```
+
+TabVault also works when hosted under a subdirectory (e.g. a shared host serving `/tabvault-demo/`). Build the frontend with `vite build --base=/tabvault-demo/` and set `VITE_API_BASE=/tabvault-demo` so every API call is prefixed correctly. `STATIC_DIR` overrides where the backend serves the built frontend from (default `/app/frontend/dist`).
 
 ---
 

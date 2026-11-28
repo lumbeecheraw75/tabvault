@@ -1,6 +1,6 @@
 {
   "name": "tabvault-frontend",
-  "version": "1.17.2",
+  "version": "1.17.3",
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173",

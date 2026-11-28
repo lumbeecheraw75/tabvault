@@ -1,6 +1,6 @@
 {
   "name": "tabvault-backend",
-  "version": "1.17.2",
+  "version": "1.17.3",
   "description": "TabVault - self-hosted Guitar Pro file player",
   "main": "server.js",
   "scripts": {
